@@ -1,99 +1,122 @@
-import {App, Editor, MarkdownView, Modal, Notice, Plugin} from 'obsidian';
-import {DEFAULT_SETTINGS, MyPluginSettings, SampleSettingTab} from "./settings";
+import {MarkdownView, Notice, Plugin, TFile, TFolder} from 'obsidian';
+import {BaiduNotesSettings, BaiduNotesSettingTab, DEFAULT_SETTINGS} from './settings';
+import {createMediaNoteForVideo, createMediaNotesForFolder} from './commands/create-media-notes';
+import {convertMediaNote, convertMediaNotesInFolder} from './commands/convert-notes';
+import {isVideoFile, isMediaNote} from './utils/file-utils';
 
-// Remember to rename these classes and interfaces!
-
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
+export default class BaiduNotesPlugin extends Plugin {
+	settings: BaiduNotesSettings;
 
 	async onload() {
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
-		});
+		// Settings tab
+		this.addSettingTab(new BaiduNotesSettingTab(this.app, this));
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
+		// === Context menus ===
 
-		// This adds a simple command that can be triggered anywhere
+		// File explorer context menu (right-click on files/folders)
+		this.registerEvent(
+			this.app.workspace.on('file-menu', (menu, file) => {
+				if (file instanceof TFolder) {
+					menu.addItem((item) => {
+						item.setTitle('Create media notes for videos')
+							.setIcon('video')
+							.onClick(() => {
+								createMediaNotesForFolder(file, this.app.vault);
+							});
+					});
+					menu.addItem((item) => {
+						item.setTitle('Convert Baidu notes')
+							.setIcon('languages')
+							.onClick(() => {
+								convertMediaNotesInFolder(file, this);
+							});
+					});
+				}
+
+				if (file instanceof TFile && isVideoFile(file)) {
+					menu.addItem((item) => {
+						item.setTitle('Create media note')
+							.setIcon('file-plus')
+							.onClick(async () => {
+								const created = await createMediaNoteForVideo(file, this.app.vault);
+								new Notice(created ? `Created media note for ${file.name}` : 'Media note already exists');
+							});
+					});
+				}
+
+				if (file instanceof TFile && isMediaNote(file)) {
+					menu.addItem((item) => {
+						item.setTitle('Convert Baidu note')
+							.setIcon('languages')
+							.onClick(() => {
+								convertMediaNote(file, this);
+							});
+					});
+				}
+			})
+		);
+
+		// Editor context menu (right-click inside open markdown)
+		this.registerEvent(
+			this.app.workspace.on('editor-menu', (menu, _editor, view) => {
+				const file = view.file;
+				if (file && isMediaNote(file)) {
+					menu.addItem((item) => {
+						item.setTitle('Convert Baidu note')
+							.setIcon('languages')
+							.onClick(() => {
+								convertMediaNote(file, this);
+							});
+					});
+				}
+			})
+		);
+
+		// === Command palette commands ===
+
 		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (editor: Editor, view: MarkdownView) => {
-				editor.replaceSelection('Sample editor command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
+			id: 'create-media-notes',
+			name: 'Create media notes for videos in current folder',
 			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
+				const file = this.app.workspace.getActiveFile();
+				const folder = file?.parent;
+				if (folder) {
 					if (!checking) {
-						new SampleModal(this.app).open();
+						createMediaNotesForFolder(folder, this.app.vault);
 					}
-
-					// This command will only show up in Command Palette when the check function returns true
 					return true;
 				}
 				return false;
-			}
+			},
 		});
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			new Notice("Click");
+		this.addCommand({
+			id: 'convert-current-note',
+			name: 'Convert current Baidu note',
+			checkCallback: (checking: boolean) => {
+				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+				const file = view?.file;
+				if (file && isMediaNote(file)) {
+					if (!checking) {
+						convertMediaNote(file, this);
+					}
+					return true;
+				}
+				return false;
+			},
 		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
-
 	}
 
 	onunload() {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<MyPluginSettings>);
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData() as Partial<BaiduNotesSettings>);
 	}
 
 	async saveSettings() {
 		await this.saveData(this.settings);
-	}
-}
-
-class SampleModal extends Modal {
-	constructor(app: App) {
-		super(app);
-	}
-
-	onOpen() {
-		let {contentEl} = this;
-		contentEl.setText('Woah!');
-	}
-
-	onClose() {
-		const {contentEl} = this;
-		contentEl.empty();
 	}
 }
